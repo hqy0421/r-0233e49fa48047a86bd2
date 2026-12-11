@@ -6,6 +6,7 @@ import { editionDelta, prepareRevision } from '../src/manuscript/revision.mjs'
 import { reviewRoutes, transcription } from '../src/delivery/documents.mjs'
 import { readerDifferences } from '../src/reader/controls.mjs'
 import { compareReports } from '../src/measure/compare.mjs'
+import { ReaderDesk } from '../src/reader/desk.mjs'
 
 const opening = readEdition(baseEdition)
 const byId = Object.fromEntries(revisions.map(batch => [batch.id, batch]))
@@ -92,4 +93,60 @@ test('comparison measures direct mutations and uses immediate write time as a ti
   })
   assert.equal(compareReports(report('incremental', 2, 3), report('rebuild', 6, 1)).mode, 'incremental')
   assert.equal(compareReports(report('incremental', 2, 3), report('rebuild', 2, 1)).mode, 'rebuild')
+})
+
+test('review dispatch follows a transferred card while keeping the original source lane', () => {
+  const opening = readEdition(baseEdition)
+  const desk = new ReaderDesk({ edition: opening }, () => {})
+  desk.addReview('mud-mark')
+
+  const moved = prepareRevision(opening, byId['move-plate'])
+  desk.reconcile(moved)
+
+  const routes = reviewRoutes(desk)
+  assert.equal(routes.length, 1)
+  assert.equal(routes[0].lane, 'crossings')
+  const route = routes[0].items[0]
+  assert.equal(route.id, 'mud-mark')
+  assert.equal(route.position, 2)
+  assert.equal(route.originLane, 'foreshore')
+  assert.equal(route.relocated, true)
+  assert.equal(route.filedAt, 'opening')
+
+  // 再次标记同一展签不会产生新派单。
+  assert.equal(desk.addReview('mud-mark'), desk.review.get('mud-mark'))
+  assert.equal(desk.review.size, 1)
+})
+
+test('repeated transfers keep a single dispatch per card and track the newest placement', () => {
+  const opening = readEdition(baseEdition)
+  const desk = new ReaderDesk({ edition: opening }, () => {})
+  desk.addReview('mud-mark')
+
+  const first = prepareRevision(opening, byId['move-plate'])
+  desk.reconcile(first)
+  const second = prepareRevision(first, byId['move-plate-again'])
+  desk.reconcile(second)
+
+  assert.equal(desk.review.size, 1)
+  const routes = reviewRoutes(desk)
+  assert.deepEqual(routes.map(route => route.lane), ['pressroom'])
+  const item = routes[0].items[0]
+  assert.equal(item.position, 1)
+  assert.equal(item.originLane, 'foreshore')
+  assert.equal(item.relocated, true)
+})
+
+test('reconcile closes dispatches for withdrawn cards and leaves survivors editable', () => {
+  const opening = readEdition(baseEdition)
+  const desk = new ReaderDesk({ edition: opening }, () => {})
+  desk.addReview('mud-mark')
+  desk.addReview('tide-window')
+
+  const swapped = prepareRevision(opening, byId['swap-plate'])
+  desk.reconcile(swapped)
+
+  assert.equal(desk.review.has('mud-mark'), false)
+  assert.equal(desk.review.has('tide-window'), true)
+  assert.equal(desk.review.get('tide-window').lane, 'foreshore')
 })

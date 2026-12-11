@@ -14,7 +14,10 @@ export function reviewRoutes(desk) {
       id: item.id,
       title: item.title,
       position: item.slot + 1,
-      filedAt: item.filedAt
+      filedAt: item.filedAt,
+      originLane: item.originLane ?? item.lane,
+      originLaneTitle: item.originLaneTitle ?? item.laneTitle,
+      relocated: (item.originLane ?? item.lane) !== item.lane
     })
   }
   return Array.from(lanes.values())

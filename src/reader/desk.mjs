@@ -1,4 +1,4 @@
-import { findCard } from '../manuscript/edition.mjs'
+import { findCard, indexCards } from '../manuscript/edition.mjs'
 import { readSelection, readingPosition, restorePixelPosition } from './selection.mjs'
 
 const maximumJournal = 30
@@ -31,12 +31,32 @@ export class ReaderDesk {
       title: card.title,
       lane: lane.id,
       laneTitle: lane.title,
+      // 原派单出处固定在首次标记的栏目，移区后也不改动。
+      originLane: lane.id,
+      originLaneTitle: lane.title,
       slot: cardIndex,
       filedAt: this.board.edition.revision
     }
     this.review.set(id, entry)
     this.journal('待复核', id, card.title)
     return entry
+  }
+
+  // 版面更新后按展签编号对账：派单跟随展签归入新栏目与新槽位，
+  // 已撤件的派单随之关闭；Map 按键去重，多次移区同一张展签仍只派一次。
+  reconcile(edition) {
+    const placement = indexCards(edition)
+    for (const [id, entry] of this.review) {
+      const current = placement.get(id)
+      if (!current) {
+        this.review.delete(id)
+        continue
+      }
+      entry.lane = current.lane.id
+      entry.laneTitle = current.lane.title
+      entry.slot = current.cardIndex
+      entry.title = current.card.title
+    }
   }
 
   dismissReview(id) {

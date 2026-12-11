@@ -98,6 +98,7 @@ function createApp(root) {
   }
 
   desk = newDesk()
+  board.onReconcile = edition => desk.reconcile(edition)
   const landmarks = new Landmarks(ui, board)
   delivery = new DeliveryDesk(ui, session, board, () => desk, announce)
 

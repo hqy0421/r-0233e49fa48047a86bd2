@@ -113,6 +113,20 @@ function renderEditorialFields(document, card) {
   return block
 }
 
+export function renderCardContent(document, card) {
+  const fragment = document.createDocumentFragment()
+  const header = el(document, 'header', { className: 'card-header' })
+  header.append(
+    el(document, 'h3', { text: card.title, attrs: { id: 'title-' + card.id } }),
+    el(document, 'span', { text: tags[card.tag] ?? card.tag, className: 'card-tag' })
+  )
+  fragment.append(header, renderRuns(document, card.runs))
+  if (card.kind === 'specimen') fragment.append(renderSpecimen(document, card.specimen))
+  if (card.kind === 'table') fragment.append(renderTable(document, card))
+  if (card.kind === 'fold') fragment.append(renderFold(document, card.fold))
+  return fragment
+}
+
 export function renderCard(document, card) {
   const node = el(document, 'article', {
     className: 'proof-card proof-card--' + card.tone,
@@ -124,17 +138,47 @@ export function renderCard(document, card) {
       'aria-labelledby': 'title-' + card.id
     }
   })
-  const header = el(document, 'header', { className: 'card-header' })
-  header.append(
-    el(document, 'h3', { text: card.title, attrs: { id: 'title-' + card.id } }),
-    el(document, 'span', { text: tags[card.tag] ?? card.tag, className: 'card-tag' })
-  )
-  node.append(header, renderRuns(document, card.runs))
-  if (card.kind === 'specimen') node.append(renderSpecimen(document, card.specimen))
-  if (card.kind === 'table') node.append(renderTable(document, card))
-  if (card.kind === 'fold') node.append(renderFold(document, card.fold))
+  node.append(renderCardContent(document, card))
   node.append(renderEditorialFields(document, card))
   return node
+}
+
+// 读出旧表格的复读勾选行与横向滚动，供正文重建后迁移到新表格节点。
+function captureTableState(node) {
+  const window = node.querySelector('[data-table-window]')
+  if (!window) return null
+  return {
+    checked: Array.from(node.querySelectorAll('[data-row-check]:checked'), item => item.dataset.rowCheck),
+    scrollLeft: Math.round(window.scrollLeft)
+  }
+}
+
+function restoreTableState(node, state) {
+  if (!state) return
+  for (const row of state.checked) {
+    const checkbox = node.querySelector('[data-row-check="' + row + '"]')
+    if (checkbox) checkbox.checked = true
+  }
+  const window = node.querySelector('[data-table-window]')
+  if (window) window.scrollLeft = state.scrollLeft
+}
+
+// 仅替换展签正文，保留同一卡片节点以及编校旁注、已读框的输入状态与焦点。
+// 先把旧正文节点移入离屏片段（板面对这些已连接节点逐条记移除），
+// 再以一次 replaceWith 装入「新正文 + 原编校控件」（记一次新增）；
+// 控件节点身份不变故旁注、已读保留；表格因结构可能重建，其复读勾选与滚动单独迁移。
+export function refreshCardContent(document, node, card) {
+  const tableState = captureTableState(node)
+  const editorial = node.querySelector('.editorial')
+  const detached = document.createDocumentFragment()
+  const oldNodes = Array.from(node.children).filter(child => child !== editorial)
+  for (const child of oldNodes.slice(1)) detached.append(child)
+
+  const replacement = document.createDocumentFragment()
+  replacement.append(renderCardContent(document, card), editorial)
+  oldNodes[0].replaceWith(replacement)
+  detached.append(oldNodes[0])
+  restoreTableState(node, tableState)
 }
 
 export function renderLaneHeader(document, lane) {

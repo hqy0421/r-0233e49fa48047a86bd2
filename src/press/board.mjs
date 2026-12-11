@@ -1,5 +1,5 @@
 import { sameCard } from '../manuscript/revision.mjs'
-import { renderCard, renderLane, renderLaneHeader } from './cards.mjs'
+import { renderCard, renderLane, renderLaneHeader, refreshCardContent } from './cards.mjs'
 import { el } from './primitives.mjs'
 
 function renderHeading(document, edition) {
@@ -12,26 +12,79 @@ function renderHeading(document, edition) {
   return head
 }
 
-function sameMembership(oldItems, newItems) {
-  return oldItems.length === newItems.length && oldItems.every((item, index) =>
-    item.id === newItems[index].id)
+function focusSelector(node) {
+  if (node.hasAttribute('data-note')) return '[data-note]'
+  if (node.hasAttribute('data-read')) return '[data-read]'
+  if (node.hasAttribute('data-row-check')) return '[data-row-check="' + node.dataset.rowCheck + '"]'
+  if (node.hasAttribute('data-table-window')) return '[data-table-window]'
+  if (node.dataset.action) return '[data-action="' + node.dataset.action + '"]'
+  return null
 }
 
-function refreshLane(document, node, previous, next) {
-  if (!sameMembership(previous.cards, next.cards)) {
-    node.replaceWith(renderLane(document, next))
-    return
+function captureFocus(board) {
+  const node = board.document.activeElement
+  if (!node || !board.surface.contains(node)) return null
+  const card = node.closest('[data-card]')
+  if (!card) return null
+  const snapshot = { id: card.dataset.card, selector: focusSelector(node) }
+  if (node.hasAttribute('data-note')) {
+    snapshot.start = node.selectionStart
+    snapshot.end = node.selectionEnd
+    snapshot.direction = node.selectionDirection
   }
+  return snapshot
+}
 
-  if (previous.title !== next.title || previous.subtitle !== next.subtitle) {
-    node.firstElementChild.replaceWith(renderLaneHeader(document, next))
-  }
-  const cards = node.querySelector('.lane-cards')
-  for (const [index, card] of next.cards.entries()) {
-    if (!sameCard(previous.cards[index], card)) {
-      cards.children[index].replaceWith(renderCard(document, card))
+function restoreFocus(board, snapshot) {
+  if (!snapshot) return
+  const card = board.card(snapshot.id)
+  if (!card) return
+  const target = snapshot.selector ? card.querySelector(snapshot.selector) : card
+  if (!target) return
+  target.focus({ preventScroll: true })
+  if (snapshot.selector === '[data-note]') {
+    try {
+      target.setSelectionRange(snapshot.start, snapshot.end, snapshot.direction)
+    } catch {
+      // 输入框不支持选区时仅保留焦点。
     }
   }
+}
+
+function laneCardsContainer(node) {
+  return node.querySelector('.lane-cards')
+}
+
+function emptyPlaceholder(document) {
+  return el(document, 'p', { className: 'lane-empty', text: '当前栏目没有展签' })
+}
+
+// 按展签编号调和栏目：节点池覆盖整个板面，跨栏移区时也能取到原节点。
+// 只在成员或次序变化时重排容器，内容变化就地刷新正文，未变化的栏目不产生任何 DOM 写入，
+// 从而保留旁注、已读框、表格复读状态以及正在编辑的焦点与光标。
+function reconcileLane(document, node, next, nodePool, cardPool) {
+  const container = laneCardsContainer(node)
+  const currentIds = Array.from(container.children)
+    .filter(child => child.hasAttribute('data-card'))
+    .map(child => child.dataset.card)
+  const desiredIds = next.cards.map(card => card.id)
+
+  const desiredNodes = next.cards.map(card => {
+    const existing = nodePool.get(card.id)
+    if (existing) {
+      if (!sameCard(cardPool.get(card.id), card)) {
+        refreshCardContent(document, existing, card)
+      }
+      return existing
+    }
+    return renderCard(document, card)
+  })
+
+  const orderChanged = currentIds.length !== desiredIds.length ||
+    currentIds.some((id, index) => id !== desiredIds[index])
+  if (!orderChanged) return
+  container.replaceChildren(...desiredNodes)
+  if (desiredNodes.length === 0) container.append(emptyPlaceholder(document))
 }
 
 function renderEdition(document, edition) {
@@ -48,6 +101,7 @@ export class PressBoard {
     this.document = surface.ownerDocument
     this.edition = null
     this.filter = 'all'
+    this.onReconcile = null
   }
 
   rebuild(edition) {
@@ -58,20 +112,38 @@ export class PressBoard {
 
   update(edition, mode) {
     const previous = this.edition
-    if (mode === 'rebuild' || !previous ||
-      previous.density !== edition.density ||
-      !sameMembership(previous.lanes, edition.lanes)) {
+    // 栏目数量与顺序不变时，跨栏移区、区内换位、插页撤件都交由按编号调和处理；
+    // 只有显式整页重建或版式密度变化才放弃节点复用。
+    if (mode === 'rebuild' || !previous || previous.density !== edition.density) {
       this.rebuild(edition)
+      this.onReconcile?.(edition, 'rebuild')
       return
     }
     if (previous.title !== edition.title || previous.summary !== edition.summary) {
       this.surface.firstElementChild.replaceWith(renderHeading(this.document, edition))
     }
 
+    // 板面级节点池：无论展签在哪个栏目，都复用同一个现有 DOM 节点。
+    const nodePool = new Map(
+      this.cardNodes().map(node => [node.dataset.card, node])
+    )
+    const cardPool = new Map(
+      previous.lanes.flatMap(lane => lane.cards).map(card => [card.id, card])
+    )
+
+    const focus = captureFocus(this)
     for (const [index, lane] of edition.lanes.entries()) {
-      refreshLane(this.document, this.surface.children[index + 1], previous.lanes[index], lane)
+      const laneNode = this.surface.children[index + 1]
+      const priorLane = previous.lanes[index]
+      if (priorLane.title !== lane.title || priorLane.subtitle !== lane.subtitle) {
+        laneNode.firstElementChild.replaceWith(renderLaneHeader(this.document, lane))
+      }
+      reconcileLane(this.document, laneNode, lane, nodePool, cardPool)
     }
     this.edition = edition
+    this.setFilter(this.filter)
+    restoreFocus(this, focus)
+    this.onReconcile?.(edition, 'incremental')
   }
 
   setFilter(tag) {

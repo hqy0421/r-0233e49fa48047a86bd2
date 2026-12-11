@@ -145,6 +145,10 @@ export const revisions = [
     ops: [{ type: 'transfer', card: 'mud-mark', lane: 'crossings', index: 1 }]
   },
   {
+    id: 'move-plate-again', title: '展件再移区', hint: '将泥面印记从交界断面转入上墙准备，核验多次移区的派单接续。',
+    ops: [{ type: 'transfer', card: 'mud-mark', lane: 'pressroom', index: 0 }]
+  },
+  {
     id: 'quote-copy', title: '行文修订', hint: '补齐测线的前言，并改用新标尺。',
     ops: [card('coordinates', {
       runs: [run('标注坐标采用展厅图册顺序。东侧测线的基点是石槽外沿。'),

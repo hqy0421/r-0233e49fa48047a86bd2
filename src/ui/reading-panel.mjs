@@ -24,9 +24,12 @@ function reviewSection(document, desk) {
     group.append(el(document, 'h4', { text: route.title }))
     for (const item of route.items) {
       const row = el(document, 'div', { className: 'clip-entry' })
+      const detail = item.relocated
+        ? '第 ' + item.position + ' 张 · ' + item.filedAt + ' · 原派单于「' + item.originLaneTitle + '」'
+        : '第 ' + item.position + ' 张 · ' + item.filedAt
       row.append(
         el(document, 'strong', { text: item.title }),
-        el(document, 'span', { text: '第 ' + item.position + ' 张 · ' + item.filedAt, className: 'muted' }),
+        el(document, 'span', { text: detail, className: 'muted' }),
         actions(document, item.id, [['locate-review', '定位'], ['dismiss-review', '关闭']])
       )
       group.append(row)
